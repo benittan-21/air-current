@@ -19,35 +19,66 @@ body {
 .game-shell {
   width: 100vw;
   height: 100vh;
-  padding: 12px 16px;
+  padding: 10px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .game-header {
+  width: 100%;
+  max-width: min(960px, calc(100vw - 32px));
   display: flex;
-  align-items: baseline;
-  justify-content: center;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
   user-select: none;
 }
 
+.title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .game-title {
   margin: 0;
-  font-size: 1.45rem;
+  font-size: 1.4rem;
   font-weight: 800;
   letter-spacing: 0.03em;
   color: #0e3a5c;
 }
 
-.game-subtitle {
+.game-controls {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 600;
-  color: #3d6d94;
+  color: #35668c;
+}
+
+.btn-restart {
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #0e4d7a;
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 10px rgba(14, 77, 122, 0.22);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+.btn-restart:hover {
+  background: #14639c;
+  transform: translateY(-1px);
+}
+
+.btn-restart:active {
+  transform: translateY(0);
 }
 
 .canvas-frame {
@@ -56,7 +87,7 @@ body {
   align-items: center;
   justify-content: center;
   max-width: min(960px, calc(100vw - 32px));
-  max-height: calc(100vh - 70px);
+  max-height: calc(100vh - 68px);
   aspect-ratio: 16 / 9;
   width: 100%;
   border-radius: 16px;
@@ -70,4 +101,111 @@ body {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.state-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(11, 34, 58, 0.48);
+  backdrop-filter: blur(3px);
+  padding: 16px;
+}
+
+.state-overlay[hidden] {
+  display: none;
+}
+
+.overlay-card {
+  width: min(440px, 92%);
+  padding: 26px 28px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 22px 48px rgba(10, 32, 54, 0.3);
+  text-align: center;
+  border: 2px solid #d5ecff;
+}
+
+.overlay-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: #d8f8e6;
+  color: #167a48;
+  margin-bottom: 10px;
+}
+
+.overlay-badge.is-lose {
+  background: #ffe1e1;
+  color: #b42318;
+}
+
+.overlay-title {
+  margin: 0 0 8px;
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: #0e3a5c;
+}
+
+.overlay-message {
+  margin: 0 0 12px;
+  font-size: 0.98rem;
+  font-weight: 500;
+  color: #355d7d;
+}
+
+.overlay-stats {
+  margin: 0 0 18px;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #0f4c75;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #edf7ff;
+}
+
+.overlay-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-primary,
+.btn-secondary {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: #1778c2;
+  color: #ffffff;
+}
+
+.btn-primary:hover {
+  background: #1262a0;
+}
+
+.btn-secondary {
+  background: #e1f0fc;
+  color: #0e3a5c;
+}
+
+.btn-secondary:hover {
+  background: #cbe4f9;
+}
+
+.btn-secondary[hidden] {
+  display: none;
 }

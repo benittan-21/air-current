@@ -390,7 +390,11 @@ class AirCurrentGame {
     this.levelStartScore = 0;
     this.totalTokensCollected = 0;
     this.levelStartTokens = 0;
+    this.lossReason = null;
+    this.endTitle = "";
+    this.endMessage = "";
     this.popups = [];
+    this.overlay = null;
     this.keys = {
       left: false,
       right: false,
@@ -403,6 +407,29 @@ class AirCurrentGame {
     this._onBlur = () => this.resetInputs();
 
     this.loadLevel(0);
+  }
+
+  attachUI(ui) {
+    this.overlay = ui;
+    if (ui.restartBtn) {
+      ui.restartBtn.addEventListener("click", () => {
+        ui.restartBtn.blur();
+        this.restart();
+      });
+    }
+    if (ui.overlayRestartBtn) {
+      ui.overlayRestartBtn.addEventListener("click", () => {
+        ui.overlayRestartBtn.blur();
+        this.restart();
+      });
+    }
+    if (ui.overlayLevelOneBtn) {
+      ui.overlayLevelOneBtn.addEventListener("click", () => {
+        ui.overlayLevelOneBtn.blur();
+        this.restartFromBeginning();
+      });
+    }
+    this.syncOverlay();
   }
 
   loadLevel(index, preserveProgress = false) {
@@ -430,6 +457,9 @@ class AirCurrentGame {
     this.popups = [];
     this.levelTime = 0;
     this.timeLeft = level.timeLimit || 60;
+    this.lossReason = null;
+    this.endTitle = "";
+    this.endMessage = "";
     updateHazardPositions(this.hazards, this.levelTime);
     this.zoneParticles = createZoneParticles(this.windZones);
     this.player = createPlayer(this.spawn);
@@ -442,6 +472,61 @@ class AirCurrentGame {
       maxTimer: 3.4
     };
     this.status = "playing";
+    this.resetInputs();
+    this.syncOverlay();
+  }
+
+  restart() {
+    if (this.status === "won") {
+      this.loadLevel(0, false);
+    } else {
+      this.loadLevel(this.levelIndex, true);
+    }
+  }
+
+  restartFromBeginning() {
+    this.loadLevel(0, false);
+  }
+
+  triggerLoss(reason, title, message) {
+    if (this.status !== "playing") return;
+    this.status = "lost";
+    this.lossReason = reason;
+    this.endTitle = title;
+    this.endMessage = message;
+    this.resetInputs();
+    this.syncOverlay();
+  }
+
+  syncOverlay() {
+    if (!this.overlay || !this.overlay.container) return;
+    const {
+      container,
+      badge,
+      title,
+      message,
+      stats,
+      overlayRestartBtn,
+      overlayLevelOneBtn
+    } = this.overlay;
+    if (this.status !== "won" && this.status !== "lost") {
+      container.hidden = true;
+      return;
+    }
+
+    container.hidden = false;
+    const isWin = this.status === "won";
+    badge.textContent = isWin ? "VICTORY" : "TRY AGAIN";
+    badge.classList.toggle("is-lose", !isWin);
+    title.textContent = this.endTitle;
+    message.textContent = this.endMessage;
+    stats.textContent = `Score: ${this.score}  •  Tokens Collected: ${this.totalTokensCollected}  •  Time Left: ${Math.ceil(this.timeLeft)}s`;
+    if (overlayRestartBtn) {
+      overlayRestartBtn.textContent = isWin ? "Play Again (R)" : "Restart Level (R)";
+    }
+    if (overlayLevelOneBtn) {
+      overlayLevelOneBtn.hidden = isWin || this.levelIndex === 0;
+    }
   }
 
   start() {
@@ -483,6 +568,11 @@ class AirCurrentGame {
 
   handleKeyDown(event) {
     const code = event.code || event.key;
+    if (code === "KeyR" || code === "r" || code === "R") {
+      if (event.preventDefault) event.preventDefault();
+      this.restart();
+      return;
+    }
     if (code === "ArrowLeft" || code === "KeyA" || code === "a" || code === "A") {
       if (event.preventDefault && code === "ArrowLeft") event.preventDefault();
       this.keys.left = true;
@@ -534,8 +624,17 @@ class AirCurrentGame {
     if (this.status === "playing") {
       this.levelTime += dt;
       this.timeLeft = Math.max(0, this.timeLeft - dt);
+      if (this.timeLeft <= 0) {
+        this.triggerLoss(
+          "timeout",
+          "Time's Up!",
+          "The sky clock ran out before you reached the exit."
+        );
+        return;
+      }
       updateHazardPositions(this.hazards, this.levelTime);
       this.updatePlayer(dt);
+      if (this.status !== "playing") return;
       this.checkTokenCollections();
       this.checkHazardCollisions();
       if (this.status === "playing") {
@@ -595,13 +694,11 @@ class AirCurrentGame {
   }
 
   onHazardHit() {
-    this.loadLevel(this.levelIndex, true);
-    this.zoneHint = {
-      text: "Zap! Watch the storm cloud patrol track and time your jump.",
-      type: "headwind",
-      timer: 3.0,
-      maxTimer: 3.0
-    };
+    this.triggerLoss(
+      "hazard",
+      "Struck by a Storm Cloud!",
+      "Watch the dashed patrol tracks and time your jump."
+    );
   }
 
   checkExitReached() {
@@ -613,6 +710,10 @@ class AirCurrentGame {
         this.transitionTimer = 1.25;
       } else {
         this.status = "won";
+        this.endTitle = "All Currents Mastered!";
+        this.endMessage = "You rode every wind current and reached the final sky exit!";
+        this.resetInputs();
+        this.syncOverlay();
       }
     }
   }
@@ -753,7 +854,11 @@ class AirCurrentGame {
     }
 
     if (p.y > this.height + 40) {
-      this.player = createPlayer(this.spawn);
+      this.triggerLoss(
+        "fall",
+        "Fell Below the Clouds!",
+        "You drifted below the sky platforms into the open air."
+      );
       return;
     }
 
@@ -786,8 +891,8 @@ class AirCurrentGame {
         `${this.currentLevel.name} Cleared!`,
         `Launching ${this.levels[this.levelIndex + 1].name}...`
       );
-    } else if (this.status === "won") {
-      this.renderSimpleBanner(ctx, "All Currents Mastered!", "You reached the final sky exit!");
+    } else if ((this.status === "won" || this.status === "lost") && (!this.overlay || !this.overlay.container)) {
+      this.renderSimpleBanner(ctx, this.endTitle, this.endMessage);
     }
   }
 
@@ -1334,6 +1439,16 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     const canvas = document.getElementById("gameCanvas");
     if (canvas) {
       const game = new AirCurrentGame(canvas);
+      game.attachUI({
+        restartBtn: document.getElementById("restartButton"),
+        container: document.getElementById("stateOverlay"),
+        badge: document.getElementById("overlayBadge"),
+        title: document.getElementById("overlayTitle"),
+        message: document.getElementById("overlayMessage"),
+        stats: document.getElementById("overlayStats"),
+        overlayRestartBtn: document.getElementById("overlayRestartBtn"),
+        overlayLevelOneBtn: document.getElementById("overlayLevelOneBtn")
+      });
       game.start();
       window.airCurrentGame = game;
     }

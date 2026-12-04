@@ -9,8 +9,13 @@
 <body>
   <main class="game-shell">
     <header class="game-header">
-      <h1 class="game-title">Air Current</h1>
-      <p class="game-subtitle">2D Sky-Platform Adventure</p>
+      <div class="title-group">
+        <h1 class="game-title">Air Current</h1>
+        <p class="game-controls">Move: A/D or ←/→ &nbsp;•&nbsp; Jump: Space &nbsp;•&nbsp; Restart: R</p>
+      </div>
+      <button id="restartButton" class="btn-restart" type="button" title="Restart immediately (R)">
+        Restart (R)
+      </button>
     </header>
 
     <div class="canvas-frame">
@@ -20,6 +25,21 @@
         height="540"
         aria-label="Air Current 2D HTML5 Canvas Game"
       ></canvas>
+
+      <section id="stateOverlay" class="state-overlay" hidden aria-live="polite">
+        <div class="overlay-card">
+          <span id="overlayBadge" class="overlay-badge">VICTORY</span>
+          <h2 id="overlayTitle" class="overlay-title">All Currents Mastered!</h2>
+          <p id="overlayMessage" class="overlay-message">You reached the final sky exit.</p>
+          <p id="overlayStats" class="overlay-stats">Score: 0 • Tokens: 0</p>
+          <div class="overlay-actions">
+            <button id="overlayRestartBtn" class="btn-primary" type="button">Restart (R)</button>
+            <button id="overlayLevelOneBtn" class="btn-secondary" type="button" hidden>
+              Play From Level 1
+            </button>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
