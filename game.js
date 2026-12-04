@@ -73,63 +73,63 @@ function createDefaultClouds() {
   ];
 }
 
-function createStageLayout() {
-  return {
-    spawn: { x: 84, y: 394 },
-    platforms: [
-      { x: 36, y: 430, width: 200, height: 28 },
-      { x: 290, y: 390, width: 175, height: 26 },
-      { x: 520, y: 340, width: 160, height: 26 },
-      { x: 720, y: 265, width: 195, height: 28 },
-      { x: 470, y: 185, width: 165, height: 24 }
-    ],
-    windZones: [
-      {
-        id: "z-tailwind",
-        x: 20,
-        y: 265,
-        width: 440,
-        height: 215,
-        type: "tailwind",
-        wx: 135,
-        wy: -35,
-        gravityScale: 0.85
-      },
-      {
-        id: "z-updraft",
-        x: 475,
-        y: 165,
-        width: 225,
-        height: 315,
-        type: "updraft",
-        wx: 15,
-        wy: -235,
-        gravityScale: 0.22
-      },
-      {
-        id: "z-glide",
-        x: 715,
-        y: 115,
-        width: 225,
-        height: 230,
-        type: "glide",
-        wx: 105,
-        wy: -120,
-        gravityScale: 0.55
-      },
-      {
-        id: "z-headwind",
-        x: 220,
-        y: 45,
-        width: 245,
-        height: 195,
-        type: "headwind",
-        wx: -110,
-        wy: 0,
-        gravityScale: 0.92
-      }
-    ]
-  };
+function createLevels() {
+  return [
+    {
+      number: 1,
+      name: "Level 1: Breeze Basics",
+      spawn: { x: 60, y: 394 },
+      exit: { x: 862, y: 130, width: 42, height: 60 },
+      platforms: [
+        // Safe tutorial floor across the bottom so beginners never die easily here.
+        { x: 20, y: 488, width: 920, height: 28 },
+        { x: 178, y: 458, width: 62, height: 30 },
+        { x: 24, y: 430, width: 150, height: 28 },
+        { x: 245, y: 405, width: 145, height: 26 },
+        { x: 548, y: 235, width: 165, height: 26 },
+        { x: 710, y: 355, width: 165, height: 24 },
+        { x: 775, y: 190, width: 155, height: 26 }
+      ],
+      windZones: [
+        {
+          id: "l1-tailwind",
+          x: 145,
+          y: 295,
+          width: 210,
+          height: 185,
+          type: "tailwind",
+          wx: 130,
+          wy: -30,
+          gravityScale: 0.85,
+          hint: "Step 1 — Tailwind! Jump right to glide smoothly across."
+        },
+        {
+          id: "l1-updraft",
+          x: 398,
+          y: 115,
+          width: 140,
+          height: 365,
+          type: "updraft",
+          wx: 20,
+          wy: -235,
+          gravityScale: 0.22,
+          hint: "Step 2 — Updraft! Ride the rising wind up to Cloud Terrace."
+        },
+        {
+          id: "l1-headwind",
+          x: 685,
+          y: 85,
+          width: 145,
+          height: 135,
+          type: "headwind",
+          wx: -75,
+          wy: -15,
+          gravityScale: 0.92,
+          hint: "Step 3 — Gentle Headwind! Hold right steadily to reach the Exit."
+        }
+      ]
+    }
+  ];
 }
 
 function createPlayer(spawn) {
@@ -233,16 +233,9 @@ class AirCurrentGame {
     this.rafId = null;
 
     this.clouds = createDefaultClouds();
-    const layout = createStageLayout();
-    this.spawn = layout.spawn;
-    this.platforms = layout.platforms;
-    this.windZones = layout.windZones;
-    this.zoneParticles = createZoneParticles(this.windZones);
-    this.player = createPlayer(this.spawn);
-    this.activeWindZones = [];
-    this.lastHintZoneId = null;
-    this.zoneHint = null;
-
+    this.levels = createLevels();
+    this.levelIndex = 0;
+    this.status = "playing";
     this.keys = {
       left: false,
       right: false,
@@ -253,6 +246,29 @@ class AirCurrentGame {
     this._onKeyDown = (e) => this.handleKeyDown(e);
     this._onKeyUp = (e) => this.handleKeyUp(e);
     this._onBlur = () => this.resetInputs();
+
+    this.loadLevel(0);
+  }
+
+  loadLevel(index) {
+    this.levelIndex = index;
+    const level = this.levels[index];
+    this.currentLevel = level;
+    this.spawn = { ...level.spawn };
+    this.exit = { ...level.exit };
+    this.platforms = level.platforms.map((p) => ({ ...p }));
+    this.windZones = level.windZones.map((z) => ({ ...z }));
+    this.zoneParticles = createZoneParticles(this.windZones);
+    this.player = createPlayer(this.spawn);
+    this.activeWindZones = [];
+    this.lastHintZoneId = null;
+    this.zoneHint = {
+      text: `${level.name} — Follow the wind currents to the Exit Gate!`,
+      type: "tailwind",
+      timer: 3.4,
+      maxTimer: 3.4
+    };
+    this.status = "playing";
   }
 
   start() {
@@ -342,9 +358,22 @@ class AirCurrentGame {
         cloud.x = -110;
       }
     }
-    this.updatePlayer(dt);
+    if (this.status === "playing") {
+      this.updatePlayer(dt);
+      this.checkExitReached();
+      this.updateZoneHint(dt);
+    }
     this.updateZoneParticles(dt);
-    this.updateZoneHint(dt);
+  }
+
+  checkExitReached() {
+    if (this.exit && rectsOverlap(this.player, this.exit)) {
+      if (this.levelIndex + 1 < this.levels.length) {
+        this.loadLevel(this.levelIndex + 1);
+      } else {
+        this.status = "won";
+      }
+    }
   }
 
   updateZoneParticles(dt) {
@@ -503,8 +532,12 @@ class AirCurrentGame {
     this.renderClouds(ctx);
     this.renderWindZones(ctx);
     this.renderPlatforms(ctx);
+    this.renderExit(ctx);
     this.renderPlayer(ctx);
     this.renderZoneHint(ctx);
+    if (this.status === "won") {
+      this.renderSimpleBanner(ctx, "Level 1 Complete!", "Great flying! You mastered the tutorial currents.");
+    }
   }
 
   renderSkyBackdrop(ctx) {
@@ -667,6 +700,65 @@ class AirCurrentGame {
     ctx.restore();
   }
 
+  renderExit(ctx) {
+    if (!this.exit) return;
+    const { x, y, width, height } = this.exit;
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    const pulse = 1 + Math.sin(this.elapsed * 4) * 0.08;
+
+    ctx.save();
+    // Outer soft beacon halo.
+    const glow = ctx.createRadialGradient(cx, cy, 6, cx, cy, 44 * pulse);
+    glow.addColorStop(0, "rgba(255, 238, 120, 0.85)");
+    glow.addColorStop(0.55, "rgba(102, 232, 180, 0.35)");
+    glow.addColorStop(1, "rgba(102, 232, 180, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 44 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Archway frame.
+    ctx.fillStyle = "#1d4e73";
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, height, [21, 21, 6, 6]);
+    ctx.fill();
+
+    // Swirling inner portal core.
+    const coreGrad = ctx.createLinearGradient(x, y + 6, x, y + height);
+    coreGrad.addColorStop(0, "#fff59d");
+    coreGrad.addColorStop(0.5, "#5ce1e6");
+    coreGrad.addColorStop(1, "#38b6ff");
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.roundRect(x + 6, y + 7, width - 12, height - 10, [15, 15, 3, 3]);
+    ctx.fill();
+
+    // Crisp EXIT tag above gate.
+    ctx.fillStyle = "#0e3a5c";
+    ctx.font = "800 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("EXIT", cx, y - 8);
+    ctx.restore();
+  }
+
+  renderSimpleBanner(ctx, title, subtitle) {
+    ctx.save();
+    ctx.fillStyle = "rgba(12, 36, 60, 0.58)";
+    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.roundRect(this.width / 2 - 220, this.height / 2 - 60, 440, 120, 18);
+    ctx.fill();
+    ctx.fillStyle = "#0e3a5c";
+    ctx.textAlign = "center";
+    ctx.font = "800 28px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(title, this.width / 2, this.height / 2 - 12);
+    ctx.fillStyle = "#36658a";
+    ctx.font = "600 15px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(subtitle, this.width / 2, this.height / 2 + 24);
+    ctx.restore();
+  }
   renderZoneHint(ctx) {
     if (!this.zoneHint) return;
     const { text, type, timer } = this.zoneHint;
@@ -816,7 +908,7 @@ if (typeof module !== "undefined" && module.exports) {
     PLAYER_CONFIG,
     ZONE_PALETTES,
     createDefaultClouds,
-    createStageLayout,
+    createLevels,
     createPlayer,
     createZoneParticles,
     rectsOverlap,
