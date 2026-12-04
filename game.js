@@ -3,6 +3,17 @@
 const GAME_WIDTH = 960;
 const GAME_HEIGHT = 540;
 
+const PLAYER_CONFIG = {
+  width: 28,
+  height: 36,
+  moveSpeed: 235,
+  groundAccel: 1850,
+  airAccel: 1350,
+  groundFriction: 1700,
+  gravity: 1120,
+  jumpSpeed: 470
+};
+
 const ZONE_PALETTES = {
   tailwind: {
     fill: "rgba(38, 198, 218, 0.16)",
@@ -34,6 +45,7 @@ function createDefaultClouds() {
 
 function createStageLayout() {
   return {
+    spawn: { x: 84, y: 394 },
     platforms: [
       { x: 36, y: 430, width: 200, height: 28 },
       { x: 290, y: 390, width: 175, height: 26 },
@@ -49,6 +61,26 @@ function createStageLayout() {
   };
 }
 
+function createPlayer(spawn) {
+  return {
+    x: spawn.x,
+    y: spawn.y,
+    width: PLAYER_CONFIG.width,
+    height: PLAYER_CONFIG.height,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    grounded: true,
+    walkCycle: 0,
+    scarfWave: 0
+  };
+}
+
+function moveToward(current, target, maxDelta) {
+  if (Math.abs(target - current) <= maxDelta) return target;
+  return current + Math.sign(target - current) * maxDelta;
+}
+
 class AirCurrentGame {
   constructor(canvas) {
     this.canvas = canvas;
@@ -61,12 +93,30 @@ class AirCurrentGame {
 
     this.clouds = createDefaultClouds();
     const layout = createStageLayout();
+    this.spawn = layout.spawn;
     this.platforms = layout.platforms;
     this.windZones = layout.windZones;
+    this.player = createPlayer(this.spawn);
+
+    this.keys = {
+      left: false,
+      right: false,
+      jumpHeld: false,
+      jumpPressed: false
+    };
+
+    this._onKeyDown = (e) => this.handleKeyDown(e);
+    this._onKeyUp = (e) => this.handleKeyUp(e);
+    this._onBlur = () => this.resetInputs();
   }
 
   start() {
     if (!this.ctx) return;
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", this._onKeyDown);
+      window.addEventListener("keyup", this._onKeyUp);
+      window.addEventListener("blur", this._onBlur);
+    }
     this.lastTimestamp = performance.now();
     const tick = (timestamp) => {
       const dt = Math.min((timestamp - this.lastTimestamp) / 1000, 0.05);
@@ -83,6 +133,60 @@ class AirCurrentGame {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("keydown", this._onKeyDown);
+      window.removeEventListener("keyup", this._onKeyUp);
+      window.removeEventListener("blur", this._onBlur);
+    }
+  }
+
+  resetInputs() {
+    this.keys.left = false;
+    this.keys.right = false;
+    this.keys.jumpHeld = false;
+    this.keys.jumpPressed = false;
+  }
+
+  handleKeyDown(event) {
+    const code = event.code || event.key;
+    if (code === "ArrowLeft" || code === "KeyA" || code === "a" || code === "A") {
+      if (event.preventDefault && code === "ArrowLeft") event.preventDefault();
+      this.keys.left = true;
+    } else if (code === "ArrowRight" || code === "KeyD" || code === "d" || code === "D") {
+      if (event.preventDefault && code === "ArrowRight") event.preventDefault();
+      this.keys.right = true;
+    } else if (
+      code === "Space" ||
+      code === " " ||
+      code === "ArrowUp" ||
+      code === "KeyW" ||
+      code === "w" ||
+      code === "W"
+    ) {
+      if (event.preventDefault) event.preventDefault();
+      if (!this.keys.jumpHeld) {
+        this.keys.jumpPressed = true;
+      }
+      this.keys.jumpHeld = true;
+    }
+  }
+
+  handleKeyUp(event) {
+    const code = event.code || event.key;
+    if (code === "ArrowLeft" || code === "KeyA" || code === "a" || code === "A") {
+      this.keys.left = false;
+    } else if (code === "ArrowRight" || code === "KeyD" || code === "d" || code === "D") {
+      this.keys.right = false;
+    } else if (
+      code === "Space" ||
+      code === " " ||
+      code === "ArrowUp" ||
+      code === "KeyW" ||
+      code === "w" ||
+      code === "W"
+    ) {
+      this.keys.jumpHeld = false;
+    }
   }
 
   update(dt) {
@@ -93,6 +197,58 @@ class AirCurrentGame {
         cloud.x = -110;
       }
     }
+    this.updatePlayer(dt);
+  }
+
+  updatePlayer(dt) {
+    const p = this.player;
+    const moveDir = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
+
+    if (moveDir !== 0) {
+      p.facing = moveDir;
+      const accel = p.grounded ? PLAYER_CONFIG.groundAccel : PLAYER_CONFIG.airAccel;
+      p.vx = moveToward(p.vx, moveDir * PLAYER_CONFIG.moveSpeed, accel * dt);
+    } else {
+      const decel = p.grounded ? PLAYER_CONFIG.groundFriction : PLAYER_CONFIG.airAccel * 0.45;
+      p.vx = moveToward(p.vx, 0, decel * dt);
+    }
+
+    if (this.keys.jumpPressed && p.grounded) {
+      p.vy = -PLAYER_CONFIG.jumpSpeed;
+      p.grounded = false;
+    }
+    this.keys.jumpPressed = false;
+
+    p.vy += PLAYER_CONFIG.gravity * dt;
+
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+
+    // Horizontal stage bounds.
+    if (p.x < 0) {
+      p.x = 0;
+      p.vx = 0;
+    } else if (p.x + p.width > this.width) {
+      p.x = this.width - p.width;
+      p.vx = 0;
+    }
+
+    // Baseline ground plane until Phase 4 adds full solid platform collisions.
+    const baselineY = this.platforms[0].y;
+    if (p.y + p.height >= baselineY) {
+      p.y = baselineY - p.height;
+      p.vy = 0;
+      p.grounded = true;
+    } else {
+      p.grounded = false;
+    }
+
+    if (p.grounded && Math.abs(p.vx) > 15) {
+      p.walkCycle += dt * 11;
+    } else {
+      p.walkCycle = 0;
+    }
+    p.scarfWave += dt * (4 + Math.abs(p.vx) * 0.03);
   }
 
   render() {
@@ -103,6 +259,7 @@ class AirCurrentGame {
     this.renderClouds(ctx);
     this.renderWindZones(ctx);
     this.renderPlatforms(ctx);
+    this.renderPlayer(ctx);
   }
 
   renderSkyBackdrop(ctx) {
@@ -115,7 +272,6 @@ class AirCurrentGame {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, width, height);
 
-    // Warm sun & soft radiant halo.
     const sunX = 115;
     const sunY = 92;
     const sunHalo = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 110);
@@ -132,7 +288,6 @@ class AirCurrentGame {
     ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
     ctx.fill();
 
-    // Soft distant horizon cloud bank along the bottom.
     ctx.save();
     ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
     ctx.beginPath();
@@ -189,13 +344,11 @@ class AirCurrentGame {
     for (const p of this.platforms) {
       ctx.save();
 
-      // Drop shadow for crisp separation from sky and wind zones.
       ctx.fillStyle = "rgba(18, 68, 108, 0.14)";
       ctx.beginPath();
       ctx.roundRect(p.x + 2, p.y + 5, p.width, p.height, 10);
       ctx.fill();
 
-      // Solid stone/earth sky-island base.
       const bodyGrad = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.height);
       bodyGrad.addColorStop(0, "#f5d7a1");
       bodyGrad.addColorStop(0.45, "#d89c60");
@@ -205,13 +358,11 @@ class AirCurrentGame {
       ctx.roundRect(p.x, p.y, p.width, p.height, 10);
       ctx.fill();
 
-      // Bright lush grass top cap.
       ctx.fillStyle = "#56c96a";
       ctx.beginPath();
       ctx.roundRect(p.x, p.y, p.width, 10, [10, 10, 4, 4]);
       ctx.fill();
 
-      // Top highlight line for unmistakable platform edges.
       ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
       ctx.fillRect(p.x + 8, p.y + 2, Math.max(0, p.width - 16), 2);
 
@@ -223,6 +374,69 @@ class AirCurrentGame {
 
       ctx.restore();
     }
+  }
+
+  renderPlayer(ctx) {
+    const p = this.player;
+    const cx = p.x + p.width / 2;
+    const bottomY = p.y + p.height;
+    const stride = p.grounded ? Math.sin(p.walkCycle) * 3 : 0;
+
+    ctx.save();
+
+    // Flowing wind scarf behind the sky-explorer.
+    const scarfDir = -p.facing;
+    const flutter = Math.sin(p.scarfWave) * 4;
+    ctx.strokeStyle = "#ff5f6d";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx, p.y + 17);
+    ctx.quadraticCurveTo(
+      cx + scarfDir * 14,
+      p.y + 15 + flutter,
+      cx + scarfDir * 24,
+      p.y + 20 - flutter * 0.6
+    );
+    ctx.stroke();
+
+    // Feet.
+    ctx.fillStyle = "#243b55";
+    ctx.beginPath();
+    ctx.roundRect(cx - 10 + stride, bottomY - 6, 8, 6, 3);
+    ctx.roundRect(cx + 2 - stride, bottomY - 6, 8, 6, 3);
+    ctx.fill();
+
+    // Body tunic.
+    ctx.fillStyle = "#2e86de";
+    ctx.beginPath();
+    ctx.roundRect(p.x + 3, p.y + 14, p.width - 6, 17, 7);
+    ctx.fill();
+
+    // Head.
+    ctx.fillStyle = "#ffe0bd";
+    ctx.beginPath();
+    ctx.arc(cx, p.y + 10, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Aviator cap & goggles.
+    ctx.fillStyle = "#1b4965";
+    ctx.beginPath();
+    ctx.arc(cx, p.y + 8, 10.5, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#ffca3a";
+    ctx.beginPath();
+    ctx.roundRect(cx + p.facing * 2 - 4, p.y + 3, 9, 5, 2.5);
+    ctx.fill();
+
+    // Expressive eye facing direction.
+    ctx.fillStyle = "#102a43";
+    ctx.beginPath();
+    ctx.arc(cx + p.facing * 4, p.y + 11, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 }
 
@@ -242,8 +456,10 @@ if (typeof module !== "undefined" && module.exports) {
     AirCurrentGame,
     GAME_WIDTH,
     GAME_HEIGHT,
+    PLAYER_CONFIG,
     ZONE_PALETTES,
     createDefaultClouds,
-    createStageLayout
+    createStageLayout,
+    createPlayer
   };
 }
