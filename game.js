@@ -127,7 +127,8 @@ function createLevels() {
           gravityScale: 0.94,
           hint: "Step 3 — Gentle Headwind! Hold right steadily to reach the Exit."
         }
-      ]
+      ],
+      hazards: []
     },
     {
       number: 2,
@@ -208,6 +209,36 @@ function createLevels() {
           gravityScale: 0.94,
           hint: "Final Headwind! Take a running jump from the edge to reach the Exit."
         }
+      ],
+      hazards: [
+        {
+          id: "l2-storm-1",
+          type: "stormCloud",
+          startX: 245,
+          startY: 285,
+          endX: 245,
+          endY: 420,
+          width: 56,
+          height: 34,
+          period: 3.6,
+          phase: Math.PI,
+          x: 245,
+          y: 420
+        },
+        {
+          id: "l2-storm-2",
+          type: "stormCloud",
+          startX: 660,
+          startY: 32,
+          endX: 660,
+          endY: 168,
+          width: 56,
+          height: 34,
+          period: 3.8,
+          phase: 0,
+          x: 660,
+          y: 32
+        }
       ]
     }
   ];
@@ -239,6 +270,28 @@ function rectsOverlap(a, b) {
     a.y < b.y + b.height &&
     a.y + a.height > b.y
   );
+}
+
+function getHazardHitbox(hazard) {
+  // Forgiving inner collision box slightly smaller than the visual storm cloud.
+  return {
+    x: hazard.x + 8,
+    y: hazard.y + 6,
+    width: Math.max(10, hazard.width - 16),
+    height: Math.max(10, hazard.height - 12)
+  };
+}
+
+function updateHazardPositions(hazards, time) {
+  for (const h of hazards) {
+    const t = 0.5 - 0.5 * Math.cos((time * Math.PI * 2) / h.period + (h.phase || 0));
+    const prevX = h.x;
+    const prevY = h.y;
+    h.x = h.startX + (h.endX - h.startX) * t;
+    h.y = h.startY + (h.endY - h.startY) * t;
+    h.dirY = h.y - prevY;
+    h.dirX = h.x - prevX;
+  }
 }
 
 function getActiveWindZones(player, windZones) {
@@ -340,6 +393,9 @@ class AirCurrentGame {
     this.exit = { ...level.exit };
     this.platforms = level.platforms.map((p) => ({ ...p }));
     this.windZones = level.windZones.map((z) => ({ ...z }));
+    this.hazards = (level.hazards || []).map((h) => ({ ...h }));
+    this.levelTime = 0;
+    updateHazardPositions(this.hazards, this.levelTime);
     this.zoneParticles = createZoneParticles(this.windZones);
     this.player = createPlayer(this.spawn);
     this.activeWindZones = [];
@@ -441,9 +497,14 @@ class AirCurrentGame {
       }
     }
     if (this.status === "playing") {
+      this.levelTime += dt;
+      updateHazardPositions(this.hazards, this.levelTime);
       this.updatePlayer(dt);
-      this.checkExitReached();
-      this.updateZoneHint(dt);
+      this.checkHazardCollisions();
+      if (this.status === "playing") {
+        this.checkExitReached();
+        this.updateZoneHint(dt);
+      }
     } else if (this.status === "transition") {
       this.transitionTimer -= dt;
       if (this.transitionTimer <= 0) {
@@ -451,6 +512,25 @@ class AirCurrentGame {
       }
     }
     this.updateZoneParticles(dt);
+  }
+
+  checkHazardCollisions() {
+    for (const hazard of this.hazards) {
+      if (rectsOverlap(this.player, getHazardHitbox(hazard))) {
+        this.onHazardHit();
+        return;
+      }
+    }
+  }
+
+  onHazardHit() {
+    this.loadLevel(this.levelIndex);
+    this.zoneHint = {
+      text: "Zap! Watch the storm cloud patrol track and time your jump.",
+      type: "headwind",
+      timer: 3.0,
+      maxTimer: 3.0
+    };
   }
 
   checkExitReached() {
@@ -621,6 +701,7 @@ class AirCurrentGame {
     this.renderWindZones(ctx);
     this.renderPlatforms(ctx);
     this.renderExit(ctx);
+    this.renderHazards(ctx);
     this.renderPlayer(ctx);
     this.renderZoneHint(ctx);
     if (this.status === "transition") {
@@ -792,6 +873,86 @@ class AirCurrentGame {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  renderHazards(ctx) {
+    for (const h of this.hazards) {
+      const startCx = h.startX + h.width / 2;
+      const startCy = h.startY + h.height / 2;
+      const endCx = h.endX + h.width / 2;
+      const endCy = h.endY + h.height / 2;
+      const cx = h.x + h.width / 2;
+      const cy = h.y + h.height / 2;
+
+      ctx.save();
+
+      // Clearly signaled repeating patrol guide rail + endpoint markers.
+      ctx.strokeStyle = "rgba(255, 193, 7, 0.65)";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(startCx, startCy);
+      ctx.lineTo(endCx, endCy);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(255, 193, 7, 0.78)";
+      for (const [ex, ey] of [[startCx, startCy], [endCx, endCy]]) {
+        ctx.beginPath();
+        ctx.arc(ex, ey, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft warning aura pulsing around the storm cloud.
+      const warnPulse = 0.55 + Math.sin(this.elapsed * 9) * 0.25;
+      ctx.fillStyle = `rgba(255, 183, 3, ${0.22 * warnPulse})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, h.width * 0.68, h.height * 0.76, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dark storm cloud puffs.
+      ctx.fillStyle = "#333952";
+      ctx.beginPath();
+      ctx.arc(h.x + 14, h.y + 18, 13, 0, Math.PI * 2);
+      ctx.arc(h.x + 28, h.y + 12, 16, 0, Math.PI * 2);
+      ctx.arc(h.x + 43, h.y + 18, 13, 0, Math.PI * 2);
+      ctx.roundRect(h.x + 6, h.y + 14, h.width - 12, h.height - 14, 9);
+      ctx.fill();
+
+      ctx.strokeStyle = "#ffca3a";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Crackling lightning spark beneath the storm cloud.
+      if (Math.sin(this.elapsed * 16 + (h.phase || 0)) > -0.2) {
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 3, h.y + h.height - 2);
+        ctx.lineTo(cx - 8, h.y + h.height + 6);
+        ctx.lineTo(cx - 2, h.y + h.height + 6);
+        ctx.lineTo(cx - 6, h.y + h.height + 14);
+        ctx.stroke();
+      }
+
+      // Directional motion chevron inside storm cloud.
+      const moveAngle = Math.atan2(h.dirY || 0, h.dirX || 0);
+      if (Math.hypot(h.dirX || 0, h.dirY || 0) > 0.01) {
+        ctx.save();
+        ctx.translate(cx, cy + 2);
+        ctx.rotate(moveAngle);
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-3, -4);
+        ctx.lineTo(3, 0);
+        ctx.lineTo(-3, 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
   }
 
   renderExit(ctx) {
@@ -1006,6 +1167,8 @@ if (typeof module !== "undefined" && module.exports) {
     createPlayer,
     createZoneParticles,
     rectsOverlap,
+    getHazardHitbox,
+    updateHazardPositions,
     getActiveWindZones,
     computeWindForce,
     easeValue
