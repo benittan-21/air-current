@@ -11,7 +11,9 @@ const PLAYER_CONFIG = {
   airAccel: 1350,
   groundFriction: 1700,
   gravity: 1120,
-  jumpSpeed: 470
+  jumpSpeed: 470,
+  coyoteTime: 0.11,
+  jumpBufferTime: 0.11
 };
 
 const ZONE_PALETTES = {
@@ -50,8 +52,8 @@ function createStageLayout() {
       { x: 36, y: 430, width: 200, height: 28 },
       { x: 290, y: 390, width: 175, height: 26 },
       { x: 520, y: 340, width: 160, height: 26 },
-      { x: 720, y: 240, width: 195, height: 28 },
-      { x: 470, y: 175, width: 165, height: 24 }
+      { x: 720, y: 265, width: 195, height: 28 },
+      { x: 470, y: 185, width: 165, height: 24 }
     ],
     windZones: [
       { x: 240, y: 270, width: 230, height: 150, type: "tailwind" },
@@ -71,9 +73,20 @@ function createPlayer(spawn) {
     vy: 0,
     facing: 1,
     grounded: true,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
     walkCycle: 0,
     scarfWave: 0
   };
+}
+
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
 }
 
 function moveToward(current, target, maxDelta) {
@@ -213,18 +226,30 @@ class AirCurrentGame {
       p.vx = moveToward(p.vx, 0, decel * dt);
     }
 
-    if (this.keys.jumpPressed && p.grounded) {
+    if (p.grounded) {
+      p.coyoteTimer = PLAYER_CONFIG.coyoteTime;
+    } else {
+      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+    }
+
+    if (this.keys.jumpPressed) {
+      p.jumpBufferTimer = PLAYER_CONFIG.jumpBufferTime;
+      this.keys.jumpPressed = false;
+    } else {
+      p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+    }
+
+    if (p.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
       p.vy = -PLAYER_CONFIG.jumpSpeed;
       p.grounded = false;
+      p.coyoteTimer = 0;
+      p.jumpBufferTimer = 0;
     }
-    this.keys.jumpPressed = false;
 
     p.vy += PLAYER_CONFIG.gravity * dt;
 
+    // Resolve X axis first so horizontal movement never snags on platform tops.
     p.x += p.vx * dt;
-    p.y += p.vy * dt;
-
-    // Horizontal stage bounds.
     if (p.x < 0) {
       p.x = 0;
       p.vx = 0;
@@ -233,14 +258,41 @@ class AirCurrentGame {
       p.vx = 0;
     }
 
-    // Baseline ground plane until Phase 4 adds full solid platform collisions.
-    const baselineY = this.platforms[0].y;
-    if (p.y + p.height >= baselineY) {
-      p.y = baselineY - p.height;
-      p.vy = 0;
-      p.grounded = true;
-    } else {
-      p.grounded = false;
+    for (const plat of this.platforms) {
+      if (rectsOverlap(p, plat)) {
+        if (p.vx > 0) {
+          p.x = plat.x - p.width;
+        } else if (p.vx < 0) {
+          p.x = plat.x + plat.width;
+        }
+        p.vx = 0;
+      }
+    }
+
+    // Resolve Y axis for landing on tops and bumping undersides.
+    p.y += p.vy * dt;
+    p.grounded = false;
+    if (p.y < 0) {
+      p.y = 0;
+      if (p.vy < 0) p.vy = 0;
+    }
+
+    for (const plat of this.platforms) {
+      if (rectsOverlap(p, plat)) {
+        if (p.vy >= 0) {
+          p.y = plat.y - p.height;
+          p.vy = 0;
+          p.grounded = true;
+        } else {
+          p.y = plat.y + plat.height;
+          p.vy = 0;
+        }
+      }
+    }
+
+    if (p.y > this.height + 40) {
+      this.player = createPlayer(this.spawn);
+      return;
     }
 
     if (p.grounded && Math.abs(p.vx) > 15) {
@@ -460,6 +512,7 @@ if (typeof module !== "undefined" && module.exports) {
     ZONE_PALETTES,
     createDefaultClouds,
     createStageLayout,
-    createPlayer
+    createPlayer,
+    rectsOverlap
   };
 }
