@@ -18,19 +18,32 @@ const PLAYER_CONFIG = {
 
 const ZONE_PALETTES = {
   tailwind: {
-    fill: "rgba(38, 198, 218, 0.16)",
-    border: "rgba(0, 151, 167, 0.45)",
-    label: "Tailwind"
+    fill: "rgba(38, 198, 218, 0.17)",
+    fillDeep: "rgba(0, 172, 193, 0.06)",
+    border: "rgba(0, 151, 167, 0.55)",
+    badgeBg: "rgba(0, 151, 167, 0.88)",
+    label: "Tailwind →"
   },
   updraft: {
-    fill: "rgba(76, 209, 138, 0.18)",
-    border: "rgba(34, 153, 84, 0.48)",
-    label: "Updraft"
+    fill: "rgba(76, 209, 138, 0.19)",
+    fillDeep: "rgba(39, 174, 96, 0.06)",
+    border: "rgba(34, 153, 84, 0.58)",
+    badgeBg: "rgba(34, 153, 84, 0.88)",
+    label: "Updraft ↑"
   },
   headwind: {
-    fill: "rgba(255, 167, 38, 0.16)",
-    border: "rgba(230, 126, 34, 0.48)",
-    label: "Headwind"
+    fill: "rgba(255, 167, 38, 0.17)",
+    fillDeep: "rgba(230, 126, 34, 0.06)",
+    border: "rgba(211, 104, 24, 0.58)",
+    badgeBg: "rgba(211, 104, 24, 0.9)",
+    label: "← Headwind"
+  },
+  glide: {
+    fill: "rgba(108, 130, 245, 0.17)",
+    fillDeep: "rgba(79, 98, 214, 0.06)",
+    border: "rgba(79, 98, 214, 0.58)",
+    badgeBg: "rgba(79, 98, 214, 0.9)",
+    label: "↗ Crosswind"
   }
 };
 
@@ -56,9 +69,46 @@ function createStageLayout() {
       { x: 470, y: 185, width: 165, height: 24 }
     ],
     windZones: [
-      { x: 240, y: 270, width: 230, height: 150, type: "tailwind" },
-      { x: 505, y: 175, width: 185, height: 220, type: "updraft" },
-      { x: 300, y: 120, width: 165, height: 120, type: "headwind" }
+      {
+        id: "z-tailwind",
+        x: 20,
+        y: 265,
+        width: 440,
+        height: 215,
+        type: "tailwind",
+        wx: 145,
+        wy: -10
+      },
+      {
+        id: "z-updraft",
+        x: 475,
+        y: 165,
+        width: 225,
+        height: 315,
+        type: "updraft",
+        wx: 15,
+        wy: -1340
+      },
+      {
+        id: "z-glide",
+        x: 715,
+        y: 115,
+        width: 225,
+        height: 230,
+        type: "glide",
+        wx: 95,
+        wy: -640
+      },
+      {
+        id: "z-headwind",
+        x: 220,
+        y: 45,
+        width: 245,
+        height: 195,
+        type: "headwind",
+        wx: -130,
+        wy: 0
+      }
     ]
   };
 }
@@ -89,6 +139,21 @@ function rectsOverlap(a, b) {
   );
 }
 
+function getActiveWindZones(player, windZones) {
+  return windZones.filter((zone) => rectsOverlap(player, zone));
+}
+
+function computeWindForce(activeZones) {
+  if (activeZones.length === 0) return { wx: 0, wy: 0 };
+  let wx = 0;
+  let wy = 0;
+  for (const zone of activeZones) {
+    wx += zone.wx;
+    wy += zone.wy;
+  }
+  return { wx, wy };
+}
+
 function moveToward(current, target, maxDelta) {
   if (Math.abs(target - current) <= maxDelta) return target;
   return current + Math.sign(target - current) * maxDelta;
@@ -110,6 +175,7 @@ class AirCurrentGame {
     this.platforms = layout.platforms;
     this.windZones = layout.windZones;
     this.player = createPlayer(this.spawn);
+    this.activeWindZones = [];
 
     this.keys = {
       left: false,
@@ -246,7 +312,11 @@ class AirCurrentGame {
       p.jumpBufferTimer = 0;
     }
 
-    p.vy += PLAYER_CONFIG.gravity * dt;
+    this.activeWindZones = getActiveWindZones(p, this.windZones);
+    const windForce = computeWindForce(this.activeWindZones);
+
+    p.vx += windForce.wx * dt;
+    p.vy += (PLAYER_CONFIG.gravity + windForce.wy) * dt;
 
     // Resolve X axis first so horizontal movement never snags on platform tops.
     p.x += p.vx * dt;
@@ -374,20 +444,36 @@ class AirCurrentGame {
   renderWindZones(ctx) {
     for (const zone of this.windZones) {
       const palette = ZONE_PALETTES[zone.type] || ZONE_PALETTES.tailwind;
+      const isActive = this.activeWindZones.some((z) => z.id === zone.id);
       ctx.save();
-      ctx.fillStyle = palette.fill;
+
+      const zoneGrad = ctx.createLinearGradient(
+        zone.x,
+        zone.y,
+        zone.x + zone.width,
+        zone.y + zone.height
+      );
+      zoneGrad.addColorStop(0, palette.fill);
+      zoneGrad.addColorStop(1, palette.fillDeep);
+      ctx.fillStyle = zoneGrad;
       ctx.strokeStyle = palette.border;
-      ctx.lineWidth = 2;
-      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = isActive ? 3 : 2;
+      ctx.setLineDash([9, 6]);
       ctx.beginPath();
       ctx.roundRect(zone.x, zone.y, zone.width, zone.height, 14);
       ctx.fill();
       ctx.stroke();
 
       ctx.setLineDash([]);
-      ctx.fillStyle = palette.border;
-      ctx.font = "700 12px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillText(palette.label.toUpperCase(), zone.x + 12, zone.y + 20);
+      ctx.fillStyle = palette.badgeBg;
+      ctx.beginPath();
+      ctx.roundRect(zone.x + 10, zone.y + 8, 98, 22, 11);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "700 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText(palette.label.toUpperCase(), zone.x + 20, zone.y + 19);
       ctx.restore();
     }
   }
@@ -513,6 +599,8 @@ if (typeof module !== "undefined" && module.exports) {
     createDefaultClouds,
     createStageLayout,
     createPlayer,
-    rectsOverlap
+    rectsOverlap,
+    getActiveWindZones,
+    computeWindForce
   };
 }
