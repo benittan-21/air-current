@@ -78,6 +78,7 @@ function createLevels() {
     {
       number: 1,
       name: "Level 1: Breeze Basics",
+      timeLimit: 60,
       spawn: { x: 60, y: 394 },
       exit: { x: 862, y: 130, width: 42, height: 60 },
       platforms: [
@@ -128,11 +129,18 @@ function createLevels() {
           hint: "Step 3 — Gentle Headwind! Hold right steadily to reach the Exit."
         }
       ],
-      hazards: []
+      hazards: [],
+      tokens: [
+        { id: "l1-t1", x: 245, y: 335, radius: 13, value: 100 },
+        { id: "l1-t2", x: 468, y: 285, radius: 13, value: 100 },
+        { id: "l1-t3", x: 472, y: 165, radius: 13, value: 100 },
+        { id: "l1-t4", x: 745, y: 120, radius: 13, value: 100 }
+      ]
     },
     {
       number: 2,
       name: "Level 2: Gale Crossing",
+      timeLimit: 75,
       spawn: { x: 52, y: 419 },
       exit: { x: 845, y: 55, width: 42, height: 60 },
       platforms: [
@@ -239,6 +247,13 @@ function createLevels() {
           x: 660,
           y: 32
         }
+      ],
+      tokens: [
+        { id: "l2-t1", x: 265, y: 325, radius: 13, value: 100 },
+        { id: "l2-t2", x: 575, y: 318, radius: 13, value: 100 },
+        { id: "l2-t3", x: 565, y: 210, radius: 13, value: 100 },
+        { id: "l2-t4", x: 378, y: 105, radius: 13, value: 100 },
+        { id: "l2-t5", x: 688, y: 58, radius: 13, value: 100 }
       ]
     }
   ];
@@ -371,6 +386,11 @@ class AirCurrentGame {
     this.levelIndex = 0;
     this.status = "playing";
     this.transitionTimer = 0;
+    this.score = 0;
+    this.levelStartScore = 0;
+    this.totalTokensCollected = 0;
+    this.levelStartTokens = 0;
+    this.popups = [];
     this.keys = {
       left: false,
       right: false,
@@ -385,16 +405,31 @@ class AirCurrentGame {
     this.loadLevel(0);
   }
 
-  loadLevel(index) {
+  loadLevel(index, preserveProgress = false) {
     this.levelIndex = index;
     const level = this.levels[index];
     this.currentLevel = level;
+    if (!preserveProgress) {
+      if (index === 0) {
+        this.score = 0;
+        this.totalTokensCollected = 0;
+      }
+      this.levelStartScore = this.score;
+      this.levelStartTokens = this.totalTokensCollected;
+    } else {
+      this.score = this.levelStartScore;
+      this.totalTokensCollected = this.levelStartTokens;
+    }
+
     this.spawn = { ...level.spawn };
     this.exit = { ...level.exit };
     this.platforms = level.platforms.map((p) => ({ ...p }));
     this.windZones = level.windZones.map((z) => ({ ...z }));
     this.hazards = (level.hazards || []).map((h) => ({ ...h }));
+    this.tokens = (level.tokens || []).map((t) => ({ ...t, collected: false }));
+    this.popups = [];
     this.levelTime = 0;
+    this.timeLeft = level.timeLimit || 60;
     updateHazardPositions(this.hazards, this.levelTime);
     this.zoneParticles = createZoneParticles(this.windZones);
     this.player = createPlayer(this.spawn);
@@ -498,8 +533,10 @@ class AirCurrentGame {
     }
     if (this.status === "playing") {
       this.levelTime += dt;
+      this.timeLeft = Math.max(0, this.timeLeft - dt);
       updateHazardPositions(this.hazards, this.levelTime);
       this.updatePlayer(dt);
+      this.checkTokenCollections();
       this.checkHazardCollisions();
       if (this.status === "playing") {
         this.checkExitReached();
@@ -511,7 +548,41 @@ class AirCurrentGame {
         this.loadLevel(this.levelIndex + 1);
       }
     }
+    this.updatePopups(dt);
     this.updateZoneParticles(dt);
+  }
+
+  checkTokenCollections() {
+    const p = this.player;
+    for (const token of this.tokens) {
+      if (token.collected) continue;
+      const box = {
+        x: token.x - token.radius,
+        y: token.y - token.radius,
+        width: token.radius * 2,
+        height: token.radius * 2
+      };
+      if (rectsOverlap(p, box)) {
+        token.collected = true;
+        this.score += token.value;
+        this.totalTokensCollected += 1;
+        this.popups.push({
+          x: token.x,
+          y: token.y - 10,
+          text: `+${token.value}`,
+          timer: 0.9,
+          maxTimer: 0.9
+        });
+      }
+    }
+  }
+
+  updatePopups(dt) {
+    for (const pop of this.popups) {
+      pop.y -= 28 * dt;
+      pop.timer -= dt;
+    }
+    this.popups = this.popups.filter((pop) => pop.timer > 0);
   }
 
   checkHazardCollisions() {
@@ -524,7 +595,7 @@ class AirCurrentGame {
   }
 
   onHazardHit() {
-    this.loadLevel(this.levelIndex);
+    this.loadLevel(this.levelIndex, true);
     this.zoneHint = {
       text: "Zap! Watch the storm cloud patrol track and time your jump.",
       type: "headwind",
@@ -535,6 +606,8 @@ class AirCurrentGame {
 
   checkExitReached() {
     if (this.exit && rectsOverlap(this.player, this.exit)) {
+      const clearBonus = 200 + Math.ceil(this.timeLeft) * 10;
+      this.score += clearBonus;
       if (this.levelIndex + 1 < this.levels.length) {
         this.status = "transition";
         this.transitionTimer = 1.25;
@@ -700,9 +773,12 @@ class AirCurrentGame {
     this.renderClouds(ctx);
     this.renderWindZones(ctx);
     this.renderPlatforms(ctx);
+    this.renderTokens(ctx);
     this.renderExit(ctx);
     this.renderHazards(ctx);
     this.renderPlayer(ctx);
+    this.renderPopups(ctx);
+    this.renderHUD(ctx);
     this.renderZoneHint(ctx);
     if (this.status === "transition") {
       this.renderSimpleBanner(
@@ -953,6 +1029,115 @@ class AirCurrentGame {
 
       ctx.restore();
     }
+  }
+
+  renderTokens(ctx) {
+    for (let i = 0; i < this.tokens.length; i++) {
+      const token = this.tokens[i];
+      if (token.collected) continue;
+      const bobY = token.y + Math.sin(this.elapsed * 4 + i * 1.3) * 4;
+      const spinScale = 0.72 + Math.abs(Math.cos(this.elapsed * 3.2 + i)) * 0.28;
+
+      ctx.save();
+      ctx.translate(token.x, bobY);
+
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, token.radius * 1.7);
+      glow.addColorStop(0, "rgba(255, 236, 110, 0.78)");
+      glow.addColorStop(1, "rgba(56, 189, 248, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, token.radius * 1.7, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.scale(spinScale, 1);
+
+      ctx.fillStyle = "#ffd166";
+      ctx.beginPath();
+      ctx.arc(0, 0, token.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#f48c06";
+      ctx.stroke();
+
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(0, 0, token.radius * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, token.radius * 0.34, -0.4, Math.PI * 1.15);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  renderPopups(ctx) {
+    for (const pop of this.popups) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, pop.timer / 0.35);
+      ctx.font = "800 15px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#0e3a5c";
+      ctx.fillText(pop.text, pop.x + 1, pop.y + 1);
+      ctx.fillStyle = "#ffd166";
+      ctx.fillText(pop.text, pop.x, pop.y);
+      ctx.restore();
+    }
+  }
+
+  renderHUD(ctx) {
+    const collectedHere = this.tokens.filter((t) => t.collected).length;
+    const totalHere = this.tokens.length;
+    const seconds = Math.ceil(this.timeLeft);
+    const lowTime = seconds <= 12;
+
+    ctx.save();
+    ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+
+    // Left pill: current level
+    ctx.fillStyle = "rgba(14, 42, 71, 0.82)";
+    ctx.beginPath();
+    ctx.roundRect(14, 10, 224, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = "#e0f4ff";
+    ctx.textAlign = "left";
+    ctx.fillText(
+      `Level ${this.currentLevel.number}/${this.levels.length} • ${this.currentLevel.name.split(": ")[1]}`,
+      28,
+      26
+    );
+
+    // Center pill: countdown timer
+    const timerW = 128;
+    const timerX = (this.width - timerW) / 2;
+    ctx.fillStyle = lowTime ? "rgba(180, 40, 40, 0.9)" : "rgba(14, 42, 71, 0.82)";
+    ctx.beginPath();
+    ctx.roundRect(timerX, 10, timerW, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = lowTime ? "#fff3cd" : "#ffffff";
+    ctx.textAlign = "center";
+    ctx.fillText(`Time: ${seconds}s`, this.width / 2, 26);
+
+    // Right pill: score & wind tokens
+    const rightW = 228;
+    const rightX = this.width - rightW - 14;
+    ctx.fillStyle = "rgba(14, 42, 71, 0.82)";
+    ctx.beginPath();
+    ctx.roundRect(rightX, 10, rightW, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = "#ffd166";
+    ctx.textAlign = "left";
+    ctx.fillText(`Score: ${this.score}`, rightX + 16, 26);
+    ctx.fillStyle = "#7dd3fc";
+    ctx.textAlign = "right";
+    ctx.fillText(`Tokens: ${collectedHere}/${totalHere}`, rightX + rightW - 16, 26);
+
+    ctx.restore();
   }
 
   renderExit(ctx) {
