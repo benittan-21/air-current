@@ -8,12 +8,15 @@ const PLAYER_CONFIG = {
   height: 36,
   moveSpeed: 235,
   groundAccel: 1850,
-  airAccel: 1350,
-  groundFriction: 1700,
-  gravity: 1120,
-  jumpSpeed: 470,
-  coyoteTime: 0.11,
-  jumpBufferTime: 0.11
+  airAccel: 1450,
+  groundFriction: 1750,
+  gravity: 1080,
+  jumpSpeed: 475,
+  coyoteTime: 0.13,
+  jumpBufferTime: 0.13,
+  maxFallSpeed: 540,
+  windResponseRate: 6.0,
+  windDecayRate: 4.5
 };
 
 const ZONE_PALETTES = {
@@ -76,8 +79,9 @@ function createStageLayout() {
         width: 440,
         height: 215,
         type: "tailwind",
-        wx: 145,
-        wy: -10
+        wx: 135,
+        wy: -35,
+        gravityScale: 0.85
       },
       {
         id: "z-updraft",
@@ -87,7 +91,8 @@ function createStageLayout() {
         height: 315,
         type: "updraft",
         wx: 15,
-        wy: -1340
+        wy: -235,
+        gravityScale: 0.22
       },
       {
         id: "z-glide",
@@ -96,8 +101,9 @@ function createStageLayout() {
         width: 225,
         height: 230,
         type: "glide",
-        wx: 95,
-        wy: -640
+        wx: 105,
+        wy: -120,
+        gravityScale: 0.55
       },
       {
         id: "z-headwind",
@@ -106,8 +112,9 @@ function createStageLayout() {
         width: 245,
         height: 195,
         type: "headwind",
-        wx: -130,
-        wy: 0
+        wx: -110,
+        wy: 0,
+        gravityScale: 0.92
       }
     ]
   };
@@ -121,6 +128,8 @@ function createPlayer(spawn) {
     height: PLAYER_CONFIG.height,
     vx: 0,
     vy: 0,
+    windVx: 0,
+    windVy: 0,
     facing: 1,
     grounded: true,
     coyoteTimer: 0,
@@ -144,14 +153,27 @@ function getActiveWindZones(player, windZones) {
 }
 
 function computeWindForce(activeZones) {
-  if (activeZones.length === 0) return { wx: 0, wy: 0 };
+  if (activeZones.length === 0) {
+    return { wx: 0, wy: 0, gravityScale: 1 };
+  }
   let wx = 0;
   let wy = 0;
+  let gravityScaleSum = 0;
   for (const zone of activeZones) {
     wx += zone.wx;
     wy += zone.wy;
+    gravityScaleSum += zone.gravityScale !== undefined ? zone.gravityScale : 1;
   }
-  return { wx, wy };
+  return {
+    wx: wx / activeZones.length,
+    wy: wy / activeZones.length,
+    gravityScale: gravityScaleSum / activeZones.length
+  };
+}
+
+function easeValue(current, target, rate, dt) {
+  const factor = 1 - Math.exp(-rate * dt);
+  return current + (target - current) * factor;
 }
 
 function moveToward(current, target, maxDelta) {
@@ -313,34 +335,55 @@ class AirCurrentGame {
     }
 
     this.activeWindZones = getActiveWindZones(p, this.windZones);
-    const windForce = computeWindForce(this.activeWindZones);
+    const windTarget = computeWindForce(this.activeWindZones);
+    const hasWind = this.activeWindZones.length > 0;
 
-    p.vx += windForce.wx * dt;
-    p.vy += (PLAYER_CONFIG.gravity + windForce.wy) * dt;
+    // Keep standing players safely planted on ledges; boost moving/airborne players smoothly.
+    const blendRate = hasWind ? PLAYER_CONFIG.windResponseRate : PLAYER_CONFIG.windDecayRate;
+    const groundedHorizontalScale = p.grounded ? (moveDir !== 0 ? 0.25 : 0) : 1;
+    const targetWindX = windTarget.wx * groundedHorizontalScale;
+    const targetWindY = p.grounded ? 0 : windTarget.wy;
+
+    p.windVx = easeValue(p.windVx, targetWindX, blendRate, dt);
+    p.windVy = easeValue(p.windVy, targetWindY, blendRate, dt);
+
+    // Apply gentle gravity modulation in updrafts/glides and smooth vertical lift.
+    const effectiveGravity = PLAYER_CONFIG.gravity * windTarget.gravityScale;
+    p.vy += effectiveGravity * dt;
+    if (!p.grounded && targetWindY < 0) {
+      p.vy = easeValue(p.vy, Math.min(p.vy, targetWindY), 3.4, dt);
+    }
+    p.vy = Math.min(p.vy, PLAYER_CONFIG.maxFallSpeed);
+
+    const totalVx = p.vx + p.windVx;
+    const totalVy = p.vy;
 
     // Resolve X axis first so horizontal movement never snags on platform tops.
-    p.x += p.vx * dt;
+    p.x += totalVx * dt;
     if (p.x < 0) {
       p.x = 0;
       p.vx = 0;
+      p.windVx = 0;
     } else if (p.x + p.width > this.width) {
       p.x = this.width - p.width;
       p.vx = 0;
+      p.windVx = 0;
     }
 
     for (const plat of this.platforms) {
       if (rectsOverlap(p, plat)) {
-        if (p.vx > 0) {
+        if (totalVx > 0) {
           p.x = plat.x - p.width;
-        } else if (p.vx < 0) {
+        } else if (totalVx < 0) {
           p.x = plat.x + plat.width;
         }
         p.vx = 0;
+        p.windVx = 0;
       }
     }
 
     // Resolve Y axis for landing on tops and bumping undersides.
-    p.y += p.vy * dt;
+    p.y += totalVy * dt;
     p.grounded = false;
     if (p.y < 0) {
       p.y = 0;
@@ -349,9 +392,10 @@ class AirCurrentGame {
 
     for (const plat of this.platforms) {
       if (rectsOverlap(p, plat)) {
-        if (p.vy >= 0) {
+        if (totalVy >= 0) {
           p.y = plat.y - p.height;
           p.vy = 0;
+          p.windVy = 0;
           p.grounded = true;
         } else {
           p.y = plat.y + plat.height;
@@ -601,6 +645,7 @@ if (typeof module !== "undefined" && module.exports) {
     createPlayer,
     rectsOverlap,
     getActiveWindZones,
-    computeWindForce
+    computeWindForce,
+    easeValue
   };
 }
