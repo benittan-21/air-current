@@ -99,8 +99,8 @@ function createLevels() {
           height: 185,
           type: "tailwind",
           wx: 130,
-          wy: -30,
-          gravityScale: 0.85,
+          wy: 0,
+          gravityScale: 0.82,
           hint: "Step 1 — Tailwind! Jump right to glide smoothly across."
         },
         {
@@ -123,9 +123,90 @@ function createLevels() {
           height: 135,
           type: "headwind",
           wx: -75,
-          wy: -15,
-          gravityScale: 0.92,
+          wy: 0,
+          gravityScale: 0.94,
           hint: "Step 3 — Gentle Headwind! Hold right steadily to reach the Exit."
+        }
+      ]
+    },
+    {
+      number: 2,
+      name: "Level 2: Gale Crossing",
+      spawn: { x: 52, y: 419 },
+      exit: { x: 845, y: 55, width: 42, height: 60 },
+      platforms: [
+        // Lower-left launch island -> wide gap across tailwind -> narrow landing pad
+        { x: 24, y: 455, width: 135, height: 26 },
+        { x: 340, y: 425, width: 125, height: 24 },
+        // East perch after diagonal crosswind lift
+        { x: 695, y: 335, width: 145, height: 24 },
+        // Mid-center terrace reached by doubling back left against crosswind
+        { x: 505, y: 265, width: 125, height: 24 },
+        // Upper bridge reached via west updraft shaft
+        { x: 465, y: 135, width: 185, height: 24 },
+        // Final exit terrace past upper headwind
+        { x: 735, y: 115, width: 185, height: 26 }
+      ],
+      windZones: [
+        {
+          id: "l2-tailwind",
+          x: 165,
+          y: 315,
+          width: 215,
+          height: 155,
+          type: "tailwind",
+          wx: 155,
+          wy: 0,
+          gravityScale: 0.82,
+          hint: "Strong Tailwind! Ease off right mid-air to stick the narrow landing."
+        },
+        {
+          id: "l2-glide",
+          x: 475,
+          y: 285,
+          width: 215,
+          height: 165,
+          type: "glide",
+          wx: 115,
+          wy: -165,
+          gravityScale: 0.34,
+          hint: "Crosswind Lift! Ride the diagonal current up to East Perch."
+        },
+        {
+          id: "l2-pushback",
+          x: 615,
+          y: 175,
+          width: 110,
+          height: 125,
+          type: "glide",
+          wx: 75,
+          wy: 0,
+          gravityScale: 0.9,
+          hint: "Side Breeze! Time a clean left jump onto Center Terrace."
+        },
+        {
+          id: "l2-updraft",
+          x: 310,
+          y: 70,
+          width: 135,
+          height: 205,
+          type: "updraft",
+          wx: 20,
+          wy: -245,
+          gravityScale: 0.2,
+          hint: "High Updraft! Float past the gap and steer right onto Upper Bridge."
+        },
+        {
+          id: "l2-headwind",
+          x: 615,
+          y: 35,
+          width: 145,
+          height: 115,
+          type: "headwind",
+          wx: -95,
+          wy: 0,
+          gravityScale: 0.94,
+          hint: "Final Headwind! Take a running jump from the edge to reach the Exit."
         }
       ]
     }
@@ -236,6 +317,7 @@ class AirCurrentGame {
     this.levels = createLevels();
     this.levelIndex = 0;
     this.status = "playing";
+    this.transitionTimer = 0;
     this.keys = {
       left: false,
       right: false,
@@ -362,6 +444,11 @@ class AirCurrentGame {
       this.updatePlayer(dt);
       this.checkExitReached();
       this.updateZoneHint(dt);
+    } else if (this.status === "transition") {
+      this.transitionTimer -= dt;
+      if (this.transitionTimer <= 0) {
+        this.loadLevel(this.levelIndex + 1);
+      }
     }
     this.updateZoneParticles(dt);
   }
@@ -369,7 +456,8 @@ class AirCurrentGame {
   checkExitReached() {
     if (this.exit && rectsOverlap(this.player, this.exit)) {
       if (this.levelIndex + 1 < this.levels.length) {
-        this.loadLevel(this.levelIndex + 1);
+        this.status = "transition";
+        this.transitionTimer = 1.25;
       } else {
         this.status = "won";
       }
@@ -454,11 +542,11 @@ class AirCurrentGame {
     p.windVx = easeValue(p.windVx, targetWindX, blendRate, dt);
     p.windVy = easeValue(p.windVy, targetWindY, blendRate, dt);
 
-    // Apply gentle gravity modulation in updrafts/glides and smooth vertical lift.
+    // Apply gentle gravity modulation and vertical buoyancy only for rising currents.
     const effectiveGravity = PLAYER_CONFIG.gravity * windTarget.gravityScale;
     p.vy += effectiveGravity * dt;
-    if (!p.grounded && targetWindY < 0) {
-      p.vy = easeValue(p.vy, Math.min(p.vy, targetWindY), 3.4, dt);
+    if (!p.grounded && targetWindY <= -80) {
+      p.vy = easeValue(p.vy, Math.min(p.vy, targetWindY), 3.6, dt);
     }
     p.vy = Math.min(p.vy, PLAYER_CONFIG.maxFallSpeed);
 
@@ -535,8 +623,14 @@ class AirCurrentGame {
     this.renderExit(ctx);
     this.renderPlayer(ctx);
     this.renderZoneHint(ctx);
-    if (this.status === "won") {
-      this.renderSimpleBanner(ctx, "Level 1 Complete!", "Great flying! You mastered the tutorial currents.");
+    if (this.status === "transition") {
+      this.renderSimpleBanner(
+        ctx,
+        `${this.currentLevel.name} Cleared!`,
+        `Launching ${this.levels[this.levelIndex + 1].name}...`
+      );
+    } else if (this.status === "won") {
+      this.renderSimpleBanner(ctx, "All Currents Mastered!", "You reached the final sky exit!");
     }
   }
 
