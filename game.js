@@ -25,28 +25,40 @@ const ZONE_PALETTES = {
     fillDeep: "rgba(0, 172, 193, 0.06)",
     border: "rgba(0, 151, 167, 0.55)",
     badgeBg: "rgba(0, 151, 167, 0.88)",
-    label: "Tailwind →"
+    particle: "rgba(0, 145, 170, 0.55)",
+    arrow: "rgba(0, 131, 143, 0.45)",
+    label: "Tailwind →",
+    hint: "Tailwind! Jump to ride the forward breeze."
   },
   updraft: {
     fill: "rgba(76, 209, 138, 0.19)",
     fillDeep: "rgba(39, 174, 96, 0.06)",
     border: "rgba(34, 153, 84, 0.58)",
     badgeBg: "rgba(34, 153, 84, 0.88)",
-    label: "Updraft ↑"
+    particle: "rgba(34, 153, 84, 0.55)",
+    arrow: "rgba(25, 135, 72, 0.45)",
+    label: "Updraft ↑",
+    hint: "Updraft! Float upward to reach high platforms."
   },
   headwind: {
     fill: "rgba(255, 167, 38, 0.17)",
     fillDeep: "rgba(230, 126, 34, 0.06)",
     border: "rgba(211, 104, 24, 0.58)",
     badgeBg: "rgba(211, 104, 24, 0.9)",
-    label: "← Headwind"
+    particle: "rgba(211, 104, 24, 0.55)",
+    arrow: "rgba(196, 88, 16, 0.48)",
+    label: "← Headwind",
+    hint: "Headwind! Hold direction steadily to push through."
   },
   glide: {
     fill: "rgba(108, 130, 245, 0.17)",
     fillDeep: "rgba(79, 98, 214, 0.06)",
     border: "rgba(79, 98, 214, 0.58)",
     badgeBg: "rgba(79, 98, 214, 0.9)",
-    label: "↗ Crosswind"
+    particle: "rgba(79, 98, 214, 0.55)",
+    arrow: "rgba(63, 81, 181, 0.48)",
+    label: "↗ Crosswind",
+    hint: "Crosswind! Steer gently along the diagonal lift."
   }
 };
 
@@ -176,6 +188,35 @@ function easeValue(current, target, rate, dt) {
   return current + (target - current) * factor;
 }
 
+function createZoneParticles(windZones) {
+  const particles = [];
+  for (let zi = 0; zi < windZones.length; zi++) {
+    const zone = windZones[zi];
+    const area = zone.width * zone.height;
+    const count = Math.max(10, Math.min(26, Math.round(area / 2200)));
+    const mag = Math.hypot(zone.wx, zone.wy) || 1;
+    const dirX = zone.wx / mag;
+    const dirY = zone.wy / mag;
+
+    for (let i = 0; i < count; i++) {
+      // Deterministic pseudo-random spacing so initial layout is balanced.
+      const seedA = ((i * 73 + zi * 41) % 100) / 100;
+      const seedB = ((i * 37 + zi * 83) % 100) / 100;
+      particles.push({
+        zoneIndex: zi,
+        rx: seedA * zone.width,
+        ry: seedB * zone.height,
+        dirX,
+        dirY,
+        speed: 75 + (i % 5) * 22,
+        length: 14 + (i % 4) * 5,
+        alpha: 0.45 + (i % 3) * 0.18
+      });
+    }
+  }
+  return particles;
+}
+
 function moveToward(current, target, maxDelta) {
   if (Math.abs(target - current) <= maxDelta) return target;
   return current + Math.sign(target - current) * maxDelta;
@@ -196,8 +237,11 @@ class AirCurrentGame {
     this.spawn = layout.spawn;
     this.platforms = layout.platforms;
     this.windZones = layout.windZones;
+    this.zoneParticles = createZoneParticles(this.windZones);
     this.player = createPlayer(this.spawn);
     this.activeWindZones = [];
+    this.lastHintZoneId = null;
+    this.zoneHint = null;
 
     this.keys = {
       left: false,
@@ -299,6 +343,40 @@ class AirCurrentGame {
       }
     }
     this.updatePlayer(dt);
+    this.updateZoneParticles(dt);
+    this.updateZoneHint(dt);
+  }
+
+  updateZoneParticles(dt) {
+    for (const pt of this.zoneParticles) {
+      const zone = this.windZones[pt.zoneIndex];
+      if (!zone) continue;
+      pt.rx = (pt.rx + pt.dirX * pt.speed * dt + zone.width) % zone.width;
+      pt.ry = (pt.ry + pt.dirY * pt.speed * dt + zone.height) % zone.height;
+    }
+  }
+
+  updateZoneHint(dt) {
+    const primary = this.activeWindZones[0] || null;
+    if (primary && primary.id !== this.lastHintZoneId) {
+      this.lastHintZoneId = primary.id;
+      const palette = ZONE_PALETTES[primary.type] || ZONE_PALETTES.tailwind;
+      this.zoneHint = {
+        text: primary.hint || palette.hint,
+        type: primary.type,
+        timer: 3.2,
+        maxTimer: 3.2
+      };
+    } else if (!primary) {
+      this.lastHintZoneId = null;
+    }
+
+    if (this.zoneHint) {
+      this.zoneHint.timer -= dt;
+      if (this.zoneHint.timer <= 0) {
+        this.zoneHint = null;
+      }
+    }
   }
 
   updatePlayer(dt) {
@@ -426,6 +504,7 @@ class AirCurrentGame {
     this.renderWindZones(ctx);
     this.renderPlatforms(ctx);
     this.renderPlayer(ctx);
+    this.renderZoneHint(ctx);
   }
 
   renderSkyBackdrop(ctx) {
@@ -486,9 +565,15 @@ class AirCurrentGame {
   }
 
   renderWindZones(ctx) {
-    for (const zone of this.windZones) {
+    for (let zi = 0; zi < this.windZones.length; zi++) {
+      const zone = this.windZones[zi];
       const palette = ZONE_PALETTES[zone.type] || ZONE_PALETTES.tailwind;
       const isActive = this.activeWindZones.some((z) => z.id === zone.id);
+      const angle = Math.atan2(zone.wy, zone.wx);
+      const mag = Math.hypot(zone.wx, zone.wy) || 1;
+      const dirX = zone.wx / mag;
+      const dirY = zone.wy / mag;
+
       ctx.save();
 
       const zoneGrad = ctx.createLinearGradient(
@@ -508,6 +593,14 @@ class AirCurrentGame {
       ctx.fill();
       ctx.stroke();
 
+      // Clip interior arrows and flowing wind particles cleanly inside the zone.
+      ctx.beginPath();
+      ctx.roundRect(zone.x, zone.y, zone.width, zone.height, 14);
+      ctx.clip();
+
+      this.renderZoneArrows(ctx, zone, palette, angle, dirX, dirY);
+      this.renderZoneParticles(ctx, zi, zone, palette);
+
       ctx.setLineDash([]);
       ctx.fillStyle = palette.badgeBg;
       ctx.beginPath();
@@ -520,6 +613,88 @@ class AirCurrentGame {
       ctx.fillText(palette.label.toUpperCase(), zone.x + 20, zone.y + 19);
       ctx.restore();
     }
+  }
+
+  renderZoneArrows(ctx, zone, palette, angle, dirX, dirY) {
+    const spacingX = 76;
+    const spacingY = 64;
+    const travel = (this.elapsed * 38) % 64;
+
+    ctx.save();
+    ctx.strokeStyle = palette.arrow;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    for (let gx = zone.x + 28; gx < zone.x + zone.width; gx += spacingX) {
+      for (let gy = zone.y + 42; gy < zone.y + zone.height; gy += spacingY) {
+        const ax = gx + dirX * travel * 0.45;
+        const ay = gy + dirY * travel * 0.45;
+
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(-7, -6);
+        ctx.lineTo(2, 0);
+        ctx.lineTo(-7, 6);
+        ctx.moveTo(1, -6);
+        ctx.lineTo(10, 0);
+        ctx.lineTo(1, 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  renderZoneParticles(ctx, zoneIndex, zone, palette) {
+    ctx.save();
+    ctx.strokeStyle = palette.particle;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+
+    for (const pt of this.zoneParticles) {
+      if (pt.zoneIndex !== zoneIndex) continue;
+      const sx = zone.x + pt.rx;
+      const sy = zone.y + pt.ry;
+      ctx.globalAlpha = pt.alpha;
+      ctx.beginPath();
+      ctx.moveTo(sx - pt.dirX * pt.length, sy - pt.dirY * pt.length);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  renderZoneHint(ctx) {
+    if (!this.zoneHint) return;
+    const { text, type, timer } = this.zoneHint;
+    const palette = ZONE_PALETTES[type] || ZONE_PALETTES.tailwind;
+    const alpha = Math.min(1, timer / 0.45);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = "700 14px 'Segoe UI', system-ui, sans-serif";
+    const textWidth = ctx.measureText(text).width;
+    const boxWidth = Math.max(240, textWidth + 36);
+    const bx = (this.width - boxWidth) / 2;
+    const by = 52;
+
+    ctx.fillStyle = "rgba(14, 42, 71, 0.84)";
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxWidth, 34, 17);
+    ctx.fill();
+
+    ctx.strokeStyle = palette.badgeBg;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, this.width / 2, by + 17);
+    ctx.restore();
   }
 
   renderPlatforms(ctx) {
@@ -643,6 +818,7 @@ if (typeof module !== "undefined" && module.exports) {
     createDefaultClouds,
     createStageLayout,
     createPlayer,
+    createZoneParticles,
     rectsOverlap,
     getActiveWindZones,
     computeWindForce,
